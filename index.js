@@ -3,6 +3,7 @@ const bodyParser = require("body-parser");
 const crypto = require("crypto");
 
 const app = express();
+app.use(express.urlencoded({ extended: true }));
 app.use(bodyParser.json());
 app.use(bodyParser.urlencoded({ extended: true }));
 
@@ -37,8 +38,9 @@ function verifySlackSignature(req) {
 app.post("/slack/events", (req, res) => {
   // Slack challenge during verification
   if (req.body.type === "url_verification") {
-    return res.send(req.body.challenge);
+    return res.status(200).send(req.body.challenge);
   }
+
 
   // Verify signature for all future events
   if (!verifySlackSignature(req)) {
