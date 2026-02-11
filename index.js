@@ -1,70 +1,78 @@
 const express = require("express");
-const bodyParser = require("body-parser");
 const crypto = require("crypto");
 
 const app = express();
+
+// Slack sends challenge as x-www-form-urlencoded, so we must parse both.
+app.use(express.json({ type: 'application/json' }));
 app.use(express.urlencoded({ extended: true }));
-app.use(bodyParser.json());
-app.use(bodyParser.urlencoded({ extended: true }));
 
 const signingSecret = process.env.SLACK_SIGNING_SECRET;
-const botToken = process.env.SLACK_BOT_TOKEN;
 
-// Verify Slack signature (security)
+// ----- Verify Slack Signature -----
 function verifySlackSignature(req) {
   const timestamp = req.headers["x-slack-request-timestamp"];
   const slackSignature = req.headers["x-slack-signature"];
-  const body = JSON.stringify(req.body);
+  const body = req.rawBody;
 
-  const baseString = `v0:${timestamp}:${body}`;
+  if (!timestamp || !slackSignature || !body) {
+    return false;
+  }
+
+  const version = "v0";
+  const baseString = `${version}:${timestamp}:${body}`;
+
   const mySignature =
-    "v0=" +
-    crypto
-      .createHmac("sha256", signingSecret)
-      .update(baseString)
-      .digest("hex");
+    version +
+    "=" +
+    crypto.createHmac("sha256", signingSecret).update(baseString).digest("hex");
 
   try {
     return crypto.timingSafeEqual(
       Buffer.from(mySignature),
       Buffer.from(slackSignature)
     );
-  } catch (e) {
+  } catch {
     return false;
   }
 }
 
-// Slack event route
+// Middleware to capture raw body BEFORE parsing
+app.use((req, res, next) => {
+  let data = "";
+  req.on("data", chunk => {
+    data += chunk;
+  });
+  req.on("end", () => {
+    req.rawBody = data;
+    next();
+  });
+});
+
+// ---- MAIN ROUTE ----
 app.post("/slack/events", (req, res) => {
-  // Slack challenge during verification
-  if (req.body.type === "url_verification") {
+
+  // 🔥 1. Handle Slack URL verification immediately
+  if (req.body && req.body.type === "url_verification") {
     return res.status(200).send(req.body.challenge);
   }
 
-
-  // Verify signature for all future events
+  // 🔥 2. Verify signature
   if (!verifySlackSignature(req)) {
-    console.log("Invalid signature");
-    return res.status(400).send("Verification failed");
+    console.log("❌ Invalid signature from Slack");
+    return res.status(400).send("invalid signature");
   }
 
-  // Handle messages
+  // 🔥 3. Slack event handler
   const event = req.body.event;
-  if (event && event.type === "message" && event.text) {
-    console.log("New message:", event.text);
-
-    const match = event.text.match(/https:\/\/docs\.google\.com\/forms\/d\/[^ ]+/);
-    if (match) {
-      const formUrl = match[0];
-      console.log("Google Form Detected:", formUrl);
-      // You will add auto-submit logic here later
-    }
+  if (event) {
+    console.log("New Slack event:", event.type, event.text);
   }
 
-  res.sendStatus(200);
+  return res.status(200).send("ok");
 });
 
-// Start server
+// ---- START SERVER ----
 app.listen(3000, () => {
   console.log("Slack bot running on port 3000");
 });
